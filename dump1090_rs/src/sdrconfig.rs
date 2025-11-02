@@ -14,11 +14,17 @@ pub struct Sdr {
     pub setting: Option<Vec<Arg>>,
     pub gain: Vec<Gain>,
     pub antenna: Option<Antenna>,
+    #[serde(default = "Sdr::default_samplerate")]
+    pub samplerate: f64,
 }
 
 impl Sdr {
     pub fn default_channel() -> usize {
         0
+    }
+
+    pub fn default_samplerate() -> f64 {
+        2_400_000.0
     }
 }
 

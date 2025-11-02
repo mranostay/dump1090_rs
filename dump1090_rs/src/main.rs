@@ -7,6 +7,9 @@ use clap::Parser;
 use libdump1090_rs::demod_2400::demodulate2400;
 use libdump1090_rs::utils;
 use num_complex::Complex;
+use rubato::{
+    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+};
 use sdrconfig::{SdrConfig, DEFAULT_CONFIG};
 use soapysdr::Direction;
 
@@ -66,6 +69,45 @@ struct Options {
     quiet: bool,
 }
 
+/// Downsample a 3.0 MSPS Complex<i16> buffer to 2.4 MSPS Complex<i16>
+/// using a polyphase FIR (ratio = 0.8 = 4/5)
+pub fn decimate_3m_to_2_4m_i16(input: &[Complex<i16>]) -> Vec<Complex<i16>> {
+    let re_interp = SincInterpolationParameters {
+        sinc_len: 64,                                // FIR filter length per side
+        f_cutoff: 0.95,                              // Cutoff (fraction of Nyquist)
+        oversampling_factor: 32,                     // Filter table precision
+        interpolation: SincInterpolationType::Cubic, // or Linear for speed
+        window: WindowFunction::BlackmanHarris2,     // good default window
+    };
+
+    let im_interp = SincInterpolationParameters {
+        sinc_len: 64,                                // FIR filter length per side
+        f_cutoff: 0.95,                              // Cutoff (fraction of Nyquist)
+        oversampling_factor: 32,                     // Filter table precision
+        interpolation: SincInterpolationType::Cubic, // or Linear for speed
+        window: WindowFunction::BlackmanHarris2,     // good default window
+    };
+
+    let ratio = 0.8_f64;
+    let mut resampler_re = SincFixedIn::<f32>::new(ratio, 64.0, re_interp, 4096, 1).unwrap();
+    let mut resampler_im = SincFixedIn::<f32>::new(ratio, 64.0, im_interp, 4096, 1).unwrap();
+
+    let re: Vec<f32> = input.iter().map(|c| c.re as f32 / 32768.0).collect();
+    let im: Vec<f32> = input.iter().map(|c| c.im as f32 / 32768.0).collect();
+
+    let re_out = resampler_re.process(&[re], None).unwrap();
+    let im_out = resampler_im.process(&[im], None).unwrap();
+
+    re_out[0]
+        .iter()
+        .zip(im_out[0].iter())
+        .map(|(&r, &i)| Complex {
+            re: (r * 32767.0).clamp(-32768.0, 32767.0) as i16,
+            im: (i * 32767.0).clamp(-32768.0, 32767.0) as i16,
+        })
+        .collect()
+}
+
 // main will exit as 0 for success, 1 on error
 fn main() {
     // read in default compiled config
@@ -102,11 +144,14 @@ fn main() {
         }
     };
 
+    let samplerate;
+
     // check if --driver exists in config, with selected driver
     let channel = if let Some(sdr) = config.sdrs.iter().find(|a| a.driver == options.driver) {
         println!("[-] using config: {sdr:#?}");
         // set user defined config settings
         let channel = sdr.channel;
+        samplerate = sdr.samplerate;
 
         for gain in &sdr.gain {
             println!("[-] Writing gain: {} = {}", gain.key, gain.value);
@@ -133,7 +178,7 @@ fn main() {
         d.set_frequency(DIRECTION, channel, 1_090_000_000.0, ()).unwrap();
         println!("[-] frequency: {:?}", d.frequency(DIRECTION, channel));
 
-        d.set_sample_rate(DIRECTION, channel, 2_400_000.0).unwrap();
+        let _ = d.set_sample_rate(DIRECTION, channel, samplerate);
         println!("[-] sample rate: {:?}", d.sample_rate(DIRECTION, 0));
         channel
     } else {
@@ -162,8 +207,12 @@ fn main() {
             Ok(len) => {
                 //utils::save_test_data(&buf[..len]);
                 // demodulate new data
-                let buf = &buf[..len];
-                let outbuf = utils::to_mag(buf);
+                //let buf = &buf[..len];
+                let buf = match samplerate {
+                    3_000_000.0 => decimate_3m_to_2_4m_i16(&buf[..len]),
+                    _ => (&buf[..len]).to_vec(),
+                };
+                let outbuf = utils::to_mag(&buf);
                 let resulting_data = demodulate2400(&outbuf).unwrap();
 
                 // send new data to connected clients

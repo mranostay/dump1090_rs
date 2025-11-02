@@ -30,6 +30,16 @@ channel = 0 # RX1
 key = "full"
 value = 35.0
 
+# AirSpy
+[[sdrs]]
+driver = "airspy"
+# only options in AirSpy
+samplerate = 3_000_000
+
+[[sdrs.gain]]
+key = "full"
+value = 25.0
+
 # Loading an FPGA image causes error due to SoapyBladeRF not subsequently closing and re-opening the device.
 #   Calibration TIMEOUT (0x16, 0x80)
 #   [ERROR @ host/libraries/libbladeRF/src/board/bladerf2/rfic_host.c:397] _rfic_host_set_sample_rate: ad9361_set_rx_sampling_freq(phy, rate) failed: An unexpected error occurred
